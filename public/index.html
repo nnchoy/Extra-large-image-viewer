@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>超大图片查看器</title>
+<style>
+  :root {
+    --bg: #12141a; --panel: #1b1f29; --panel2: #232836; --line: #2e3446;
+    --text: #e7eaf0; --muted: #939bb0; --accent: #4c8dff; --accent2: #6ea8ff;
+    --ok: #3ecf8e; --warn: #ffb020; --err: #ff5d5d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    user-select: none;
+  }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  /* 顶栏 */
+  header {
+    display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+    /* 高度必须是整数像素：否则 main 会出现 .5 像素高度，OSD 画布的后备缓冲会被
+       浏览器按非 1:1 比例重采样合成，整幅画面轻微发虚。 */
+    height: 48px; box-sizing: border-box;
+  }
+  .brand { font-weight: 600; letter-spacing: .3px; margin-right: 8px; white-space: nowrap; }
+  .brand b { color: var(--accent2); }
+  .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+  .spacer { flex: 1; }
+  button, .btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; white-space: nowrap;
+    transition: background .12s, border-color .12s;
+  }
+  button:hover { background: #2b3142; border-color: #3d455c; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #3f7df0; }
+  button:disabled { opacity: .45; cursor: default; }
+  .file-title {
+    max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--muted); padding: 0 6px;
+  }
+
+  /* 主体 */
+  main { position: relative; flex: 1; min-height: 0; background: #0c0e13; overflow: hidden; }
+  #viewer { position: absolute; inset: 0; background: transparent; z-index: 2; }
+  /* 预览底图：用背景图铺在 OSD 画布下面，真实瓦片画上去后自然覆盖。
+     用 background 而不是 <img>，是因为放大后整图可能达到十几万像素宽，
+     超大 DOM 元素会撑出滚动条并占用大量合成层内存；背景会被 main 的 overflow 裁掉。 */
+  #underlay {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none; display: none;
+    background-repeat: no-repeat; background-position: 0 0;
+  }
+
+  /* 状态栏 */
+  footer {
+    display: flex; align-items: center; gap: 14px; padding: 5px 10px;
+    background: var(--panel); border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; flex: 0 0 auto; flex-wrap: wrap;
+    height: 32px; box-sizing: border-box; overflow: hidden;   /* 同 header：保证整数像素高度 */
+  }
+  footer .k { color: #6f7890; margin-right: 4px; }
+  footer .v { color: var(--text); font-variant-numeric: tabular-nums; }
+  #swatch {
+    display: inline-block; width: 11px; height: 11px; border-radius: 2px;
+    border: 1px solid #555c70; vertical-align: -1px; margin-right: 5px;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px;
+    background: #232a3a; border: 1px solid var(--line); color: var(--muted);
+  }
+  .pill.ok { color: var(--ok); border-color: #245740; }
+  .pill.busy { color: var(--warn); border-color: #5a451c; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.busy .dot { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .bar { width: 70px; height: 4px; background: #2b3244; border-radius: 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--warn); width: 0; transition: width .3s; }
+
+  /* 欢迎页 */
+  #welcome {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(1200px 600px at 50% 0%, #1b2233 0%, #0c0e13 70%);
+    z-index: 5;
+  }
+  .card { width: min(760px, 92vw); max-height: 86vh; overflow: auto; padding: 26px 28px; }
+  .card h1 { margin: 0 0 6px; font-size: 22px; }
+  .card p.sub { margin: 0 0 18px; color: var(--muted); }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; }
+  .row input {
+    flex: 1; background: #141821; border: 1px solid var(--line); color: var(--text);
+    border-radius: 6px; padding: 7px 10px; font: inherit; user-select: text;
+  }
+  .row input:focus { outline: none; border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 16px; }
+  .recent-title { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+  .recent-title span { color: var(--muted); }
+  .recent { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .recent .item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer;
+    border-bottom: 1px solid var(--line);
+  }
+  .recent .item:last-child { border-bottom: 0; }
+  .recent .item:hover { background: var(--panel2); }
+  .recent .item .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent .item .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .recent .item.missing { opacity: .45; }
+  .empty { padding: 14px; color: var(--muted); text-align: center; }
+  .keys { margin-top: 16px; color: var(--muted); font-size: 12px; line-height: 1.9; }
+  kbd {
+    background: var(--panel2); border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 4px; padding: 0 5px; font: 11px/1.6 Consolas, monospace; color: var(--text);
+  }
+
+  /* 弹窗（文件浏览器） */
+  .modal {
+    position: fixed; inset: 0; background: rgba(6,8,12,.72); display: none;
+    align-items: center; justify-content: center; z-index: 20;
+  }
+  .modal.open { display: flex; }
+  .dialog {
+    width: min(820px, 94vw); height: min(600px, 86vh); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px rgba(0,0,0,.55);
+  }
+  .dialog .hd {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .dialog .hd .path {
+    flex: 1; background: #141821; border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 9px; color: var(--text); font: inherit; user-select: text;
+  }
+  .dialog .bd { flex: 1; overflow: auto; }
+  .dialog .ft {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    border-top: 1px solid var(--line); color: var(--muted);
+  }
+  .ent {
+    display: flex; align-items: center; gap: 9px; padding: 6px 12px; cursor: pointer;
+    border-bottom: 1px solid #232838;
+  }
+  .ent:hover { background: var(--panel2); }
+  .ent .ic { width: 16px; text-align: center; color: var(--muted); }
+  .ent.dir .ic { color: var(--accent2); }
+  .ent .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ent .sz { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .drives { display: flex; gap: 4px; flex-wrap: wrap; }
+
+  /* 导航取样框：覆盖 OSD 默认的 1px 暗红框，改成醒目的黄色描边 */
+  /* 导航取样框：必须几何精确（真实反映视口在整图中的位置与大小），
+     因此不人为放大；可见性靠粗描边 + 外发光 + 十字准星保证 */
+  .displayregion {
+    border: 2px solid #ffd400 !important;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .9), 0 0 8px 2px rgba(255, 212, 0, .6);
+    background: rgba(255, 212, 0, .12) !important;
+    border-radius: 2px;
+  }
+  /* 十字准星：视口很小时取样框只有几个像素，靠它一眼定位 */
+  .navcross {
+    position: absolute; pointer-events: none; z-index: 4;
+    background: rgba(255, 212, 0, .9);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .55);
+  }
+  .navcross-h { left: 0; right: 0; height: 1px; }
+  .navcross-v { top: 0; bottom: 0; width: 1px; }
+
+  /* 首屏提示条 */
+  #previewBar {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    display: none; z-index: 7; padding: 6px 14px; border-radius: 999px;
+    background: rgba(20, 24, 34, .92); border: 1px solid var(--line);
+    color: var(--warn); font-size: 12px; white-space: nowrap;
+  }
+
+  /* toast */
+  #toast {
+    position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%);
+    background: #2a3142; border: 1px solid var(--line); color: var(--text);
+    padding: 8px 14px; border-radius: 8px; opacity: 0; pointer-events: none;
+    transition: opacity .2s; z-index: 30; max-width: 80vw;
+  }
+  #toast.show { opacity: 1; }
+  #toast.err { border-color: #6b2b2b; color: #ffb3b3; }
+
+  /* 加载遮罩 */
+  #loading {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(12,14,19,.6); z-index: 6; color: var(--muted);
+  }
+  #loading.show { display: flex; }
+  .spin {
+    width: 26px; height: 26px; border: 3px solid #2b3244; border-top-color: var(--accent);
+    border-radius: 50%; animation: sp .8s linear infinite; margin-right: 10px;
+  }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">超大图片<b>查看器</b></div>
+    <button class="primary" id="btnOpen" title="打开图片 (Ctrl+O)">打开图片</button>
+    <button id="btnBrowse" title="在窗口内浏览文件夹">浏览…</button>
+    <div class="sep"></div>
+    <button id="btnFit" title="适应窗口 (F)">适应窗口</button>
+    <button id="btnOne" title="1:1 原始像素 (1)">1:1</button>
+    <button id="btnZoomIn" title="放大 (+)">＋</button>
+    <button id="btnZoomOut" title="缩小 (-)">－</button>
+    <button id="btnRotL" title="向左旋转 90°">↺</button>
+    <button id="btnRotR" title="向右旋转 90°">↻</button>
+    <button id="btnFull" title="全屏 (F11)">全屏</button>
+    <div id="pageBox" style="display:none">
+      <div class="sep"></div>
+      <button id="btnPrevPage" title="上一页">‹</button>
+      <span id="pageInfo" style="color:var(--muted)"></span>
+      <button id="btnNextPage" title="下一页">›</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="file-title" id="fileTitle"></div>
+    <div class="sep"></div>
+    <button id="btnCache" title="查看/清理磁盘缓存">缓存</button>
+    <button id="btnQuit" title="退出并关闭后台服务">退出</button>
+  </header>
+
+  <main>
+    <div id="underlay"></div>
+    <div id="viewer"></div>
+    <div id="previewBar">正在生成预览…</div>
+    <div id="loading"><div class="spin"></div><span id="loadingText">正在打开…</span></div>
+
+    <div id="welcome">
+      <div class="card">
+        <h1>超大图片查看器</h1>
+        <p class="sub">支持 10GB 以内的 JPG / PNG / TIFF / WebP / AVIF 等高清大图，按需加载，秒开不卡。</p>
+        <div class="row">
+          <button class="primary" id="wOpen">选择图片…</button>
+          <button id="wBrowse">浏览文件夹…</button>
+        </div>
+        <div class="row">
+          <input id="wPath" placeholder="或直接粘贴图片完整路径，例如 D:\photos\big.tif" spellcheck="false">
+          <button id="wGo">打开</button>
+        </div>
+        <div class="hint">大图不会整张读入内存：打开时只读取尺寸信息，画面按 512×512 瓦片逐块加载。</div>
+
+        <div class="recent-title">
+          <span>最近打开</span>
+          <button id="wClearRecent" style="padding:2px 8px;font-size:12px">清空</button>
+        </div>
+        <div class="recent" id="recentList"><div class="empty">暂无记录</div></div>
+
+        <div class="keys">
+          <kbd>Ctrl</kbd>+<kbd>O</kbd> 打开　<kbd>F</kbd> 适应窗口　<kbd>1</kbd> 原始像素　<kbd>+</kbd>/<kbd>-</kbd> 缩放　<kbd>R</kbd> 旋转
+          <kbd>方向键</kbd> 平移　<kbd>双击</kbd> 放大　鼠标滚轮缩放，按住左键拖动
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span><span class="k">尺寸</span><span class="v" id="stSize">—</span></span>
+    <span><span class="k">文件</span><span class="v" id="stFile">—</span></span>
+    <span><span class="k">缩放</span><span class="v" id="stZoom">—</span></span>
+    <span><span class="k">层级</span><span class="v" id="stLevel">—</span></span>
+    <span><span class="k">坐标</span><span class="v" id="stPos">—</span></span>
+    <span><span class="k">像素</span><span class="v" id="stPix"><span id="swatch"></span>—</span></span>
+    <span class="spacer"></span>
+    <span class="pill" id="stBuild"><span class="dot"></span><span id="stBuildText">空闲</span><span class="bar"><i id="stBuildBar"></i></span></span>
+  </footer>
+</div>
+
+<!-- 文件浏览器 -->
+<div class="modal" id="browser">
+  <div class="dialog">
+    <div class="hd">
+      <button id="bUp">↑ 上级</button>
+      <input class="path" id="bPath" spellcheck="false">
+      <button id="bGo">前往</button>
+    </div>
+    <div class="bd" id="bList"></div>
+    <div class="ft">
+      <div class="drives" id="bDrives"></div>
+      <span class="spacer"></span>
+      <button id="bClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="/osd/openseadragon.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

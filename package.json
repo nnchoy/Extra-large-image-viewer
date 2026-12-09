@@ -1,0 +1,28 @@
+{
+  "name": "large-image-viewer",
+  "version": "1.0.0",
+  "description": "Extra-large image viewer: open images up to 10 GB with on-demand tile loading and a standalone desktop window",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "launch": "node launch.js",
+    "install-app": "node install.js",
+    "test": "node tools/selftest.js"
+  },
+  "keywords": [
+    "image-viewer",
+    "large-image",
+    "tiled",
+    "openseadragon",
+    "sharp",
+    "libvips",
+    "deep-zoom"
+  ],
+  "author": "nnchoy",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.3.0",
+    "openseadragon": "^6.1.1",
+    "sharp": "^0.35.6"
+  }
+}
