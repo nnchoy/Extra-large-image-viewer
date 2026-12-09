@@ -9,6 +9,9 @@ testdata/
 shots/
 *.page.png
 
+# Packaged source archives (built by git archive, not source)
+dist/
+
 # Local scratch files
 tmp-profile-*/
 .stopmem

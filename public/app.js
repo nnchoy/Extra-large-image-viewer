@@ -3,6 +3,7 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
+  const { t, apply: applyI18n } = window.LIV_I18N;
   let viewer = null;
   let info = null;          // 当前图片信息
   let statusTimer = null;
@@ -223,7 +224,7 @@
     let lv = Math.round(info.maxLevel + Math.log2(Math.max(z, 1e-9)));
     lv = Math.max(0, Math.min(info.maxLevel, lv));
     const down = Math.pow(2, info.maxLevel - lv);
-    $('stLevel').textContent = `L${lv}/${info.maxLevel}` + (down > 1 ? `（1/${down}）` : '（原始）');
+    $('stLevel').textContent = `L${lv}/${info.maxLevel}` + (down > 1 ? t('status.levelDown', { n: down }) : t('status.levelFull'));
 
     // 放大到 1:1 及以上时关闭插值平滑，逐像素锐利显示；缩小时保留平滑避免锯齿闪烁
     const forced = new URLSearchParams(location.search).get('smooth');
@@ -331,7 +332,7 @@
   /* ------------------------------ 打开图片 ------------------------------ */
   async function openPath(p, page) {
     if (!p) return;
-    $('loadingText').textContent = '正在打开…';
+    $('loadingText').textContent = t('status.opening');
     $('loading').classList.add('show');
     try {
       const data = await api('/api/open', {
@@ -347,20 +348,26 @@
       v.viewport.setRotation(0);
       v.open(makeSource(data));
 
-      $('fileTitle').textContent = data.path;
-      $('fileTitle').title = data.path;
-      $('stSize').textContent = `${fmtNum(data.width)} × ${fmtNum(data.height)} px` +
-        (data.pages > 1 ? ` · 第 ${data.page + 1}/${data.pages} 页` : '');
-      $('stFile').textContent = `${(data.format || '').toUpperCase()} · ${fmtBytes(data.size)}` +
-        (data.channels ? ` · ${data.channels}通道` : '') + (data.depth ? ` · ${data.depth}bit` : '');
+      renderImageMeta();
       $('pageBox').style.display = data.pages > 1 ? '' : 'none';
       $('pageInfo').textContent = data.pages > 1 ? `${data.page + 1} / ${data.pages}` : '';
       startStatusPoll();
       loadRecent();
     } catch (e) {
       $('loading').classList.remove('show');
-      toast('打开失败：' + e.message, true);
+      toast(t('msg.openFail', { msg: e.message }), true);
     }
+  }
+
+  /** 标题栏与状态栏里的图片信息（语言切换后要重画，所以单独抽出来） */
+  function renderImageMeta() {
+    if (!info) return;
+    $('fileTitle').textContent = info.path;
+    $('fileTitle').title = info.path;
+    $('stSize').textContent = `${fmtNum(info.width)} × ${fmtNum(info.height)} px` +
+      (info.pages > 1 ? ' · ' + t('status.page', { cur: info.page + 1, total: info.pages }) : '');
+    $('stFile').textContent = `${(info.format || '').toUpperCase()} · ${fmtBytes(info.size)}` +
+      (info.channels ? ' · ' + t('status.channels', { n: info.channels }) : '') + (info.depth ? ` · ${info.depth}bit` : '');
   }
 
   function startStatusPoll() {
@@ -372,9 +379,9 @@
         const s = await api('/api/status/' + info.id);
         const px = s.proxy || {};
         let proxyTxt = '';
-        if (px.status === 'building') proxyTxt = ' · 1:1 加速缓存构建中';
-        else if (px.status === 'ready') proxyTxt = ' · 1:1 加速就绪';
-        else if (px.status === 'error') proxyTxt = ' · 加速缓存不可用';
+        if (px.status === 'building') proxyTxt = t('build.proxyBuilding');
+        else if (px.status === 'ready') proxyTxt = t('build.proxyReady');
+        else if (px.status === 'error') proxyTxt = t('build.proxyError');
 
         // 预览底图：就绪后铺在画布下层，真实瓦片画上去后自然盖住（不需要任何重置）
         const ul = $('underlay');
@@ -401,8 +408,8 @@
         if (noLevel && !s.done) {
           bar.style.display = 'block';
           bar.textContent = s.preview && s.preview.status === 'ready'
-            ? '已显示粗预览，正在生成清晰层级…'
-            : '正在生成预览（大图首次打开需要几秒）…';
+            ? t('build.previewCoarse')
+            : t('build.previewFirst');
         } else {
           bar.style.display = 'none';
         }
@@ -413,18 +420,18 @@
         const previewSettled = pv.status === 'ready' || pv.status === 'skipped' || pv.status === 'error';
         if (s.done && px.status !== 'building' && previewSettled) {
           pill.className = 'pill ok';
-          text.textContent = (s.failed ? `金字塔完成（${s.failed} 层失败）` : '金字塔就绪') + proxyTxt;
+          text.textContent = (s.failed ? t('build.doneFailed', { n: s.failed }) : t('build.ready')) + proxyTxt;
           bar.style.width = '100%';
           bar.style.background = 'var(--ok)';
           clearInterval(statusTimer);
         } else {
           pill.className = 'pill busy';
-          text.textContent = (s.done ? '金字塔就绪' : `构建中 ${s.ready}/${s.total}` + (s.building != null ? ` · L${s.building}` : '')) + proxyTxt;
+          text.textContent = (s.done ? t('build.ready') : t('build.building', { ready: s.ready, total: s.total }) + (s.building != null ? ` · L${s.building}` : '')) + proxyTxt;
           const pct = s.total ? Math.round((s.ready / s.total) * 100) : 100;
           bar.style.width = pct + '%';
           bar.style.background = 'var(--warn)';
         }
-        pill.title = px.reason ? '1:1 加速缓存：' + px.reason : '';
+        pill.title = px.reason ? t('build.proxyTitle', { reason: px.reason }) : '';
       } catch { /* ignore */ }
     };
     tick();
@@ -469,16 +476,16 @@
     let list = [];
     try { list = await api('/api/recent'); } catch { /* ignore */ }
     const box = $('recentList');
-    if (!list.length) { box.innerHTML = '<div class="empty">暂无记录</div>'; return; }
+    if (!list.length) { box.innerHTML = `<div class="empty">${t('welcome.empty')}</div>`; return; }
     box.innerHTML = '';
     for (const it of list) {
       const d = document.createElement('div');
       d.className = 'item' + (it.missing ? ' missing' : '');
-      d.title = it.path + (it.missing ? '（文件不存在）' : '');
+      d.title = it.path + (it.missing ? t('recent.missingTitle') : '');
       d.innerHTML = `<div class="nm"></div><div class="meta"></div>`;
       d.querySelector('.nm').textContent = it.name;
       d.querySelector('.meta').textContent = it.missing
-        ? '文件不存在'
+        ? t('recent.missing')
         : `${it.width ? fmtNum(it.width) + '×' + fmtNum(it.height) + ' · ' : ''}${fmtBytes(it.size)}`;
       if (!it.missing) d.addEventListener('click', () => openPath(it.path));
       box.appendChild(d);
@@ -498,7 +505,7 @@
         const list = $('bList');
         list.innerHTML = '';
         if (!d.items.length) {
-          list.innerHTML = '<div class="empty">此文件夹没有可显示的图片</div>';
+          list.innerHTML = `<div class="empty">${t('browser.empty')}</div>`;
         }
         for (const it of d.items) {
           const el = document.createElement('div');
@@ -521,7 +528,7 @@
           b.addEventListener('click', () => this.load(dv));
           dr.appendChild(b);
         }
-      } catch (e) { toast('无法打开目录：' + e.message, true); }
+      } catch (e) { toast(t('browser.fail', { msg: e.message }), true); }
     }
   };
 
@@ -543,21 +550,22 @@
    *     1:1 像素级无损显示不受任何影响。
    *   - 曝光按真实 EV 档位在线性光下计算（2^EV），而不是直接在 sRGB 上乘系数。
    */
+  /* label / group 存 i18n key 而不是写死的文字，语言切换时重画面板即可 */
   const ADJ = [
-    { key: 'exposure',    label: '曝光',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + (v / 50).toFixed(2) + ' EV' },
-    { key: 'brightness',  label: '亮度',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'contrast',    label: '对比度', min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'highlights',  label: '高光',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'shadows',     label: '阴影',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'gamma',       label: '伽马',   min: 20,   max: 300, def: 100, fmt: (v) => (v / 100).toFixed(2) },
-    { key: 'temperature', label: '色温',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'tint',        label: '色调',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'saturation',  label: '饱和度', min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
-    { key: 'hue',         label: '色相',   min: -180, max: 180, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v + '°' }
+    { key: 'exposure',    label: 'adj.exposure',    min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + (v / 50).toFixed(2) + ' EV' },
+    { key: 'brightness',  label: 'adj.brightness',  min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'contrast',    label: 'adj.contrast',    min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'highlights',  label: 'adj.highlights',  min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'shadows',     label: 'adj.shadows',     min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'gamma',       label: 'adj.gamma',       min: 20,   max: 300, def: 100, fmt: (v) => (v / 100).toFixed(2) },
+    { key: 'temperature', label: 'adj.temperature', min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'tint',        label: 'adj.tint',        min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'saturation',  label: 'adj.saturation',  min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'hue',         label: 'adj.hue',         min: -180, max: 180, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v + '°' }
   ];
   const ADJ_GROUPS = [
-    { title: '光线', keys: ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'gamma'] },
-    { title: '色彩', keys: ['temperature', 'tint', 'saturation', 'hue'] }
+    { title: 'adj.group.light', keys: ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'gamma'] },
+    { title: 'adj.group.color', keys: ['temperature', 'tint', 'saturation', 'hue'] }
   ];
   const adjState = {};
   for (const a of ADJ) adjState[a.key] = a.def;
@@ -673,12 +681,13 @@
 
   function buildAdjPanel() {
     const body = $('adjBody');
-    if (!body || body.dataset.built) return;
-    body.dataset.built = '1';
+    if (!body) return;
+    // 用当前语言重建（首次构建，或语言切换后重画）；滑块值从 adjState 恢复，不丢状态
+    body.innerHTML = '';
     for (const g of ADJ_GROUPS) {
       const h = document.createElement('div');
       h.className = 'ap-group';
-      h.textContent = g.title;
+      h.textContent = t(g.title);
       body.appendChild(h);
       for (const key of g.keys) {
         const a = ADJ.find((x) => x.key === key);
@@ -686,13 +695,14 @@
         row.className = 'ap-row';
         row.dataset.key = key;
         const lab = document.createElement('label');
-        lab.textContent = a.label;
+        lab.textContent = t(a.label);
         const inp = document.createElement('input');
         inp.type = 'range';
-        inp.min = a.min; inp.max = a.max; inp.step = 1; inp.value = a.def;
-        inp.title = '双击恢复默认值';
+        inp.min = a.min; inp.max = a.max; inp.step = 1; inp.value = adjState[key];
+        inp.title = t('adj.slider.title');
         const out = document.createElement('output');
-        out.textContent = a.fmt(a.def);
+        out.textContent = a.fmt(adjState[key]);
+        row.classList.toggle('changed', adjState[key] !== a.def);
         const sync = () => {
           out.textContent = a.fmt(adjState[key]);
           row.classList.toggle('changed', adjState[key] !== a.def);
@@ -753,7 +763,7 @@
       try {
         const r = await api('/api/dialog');
         if (r.path) openPath(r.path);
-      } catch (e) { toast('无法弹出系统文件框：' + e.message, true); }
+      } catch (e) { toast(t('msg.dialogFail', { msg: e.message }), true); }
     };
     $('btnOpen').addEventListener('click', nativeOpen);
     $('wOpen').addEventListener('click', nativeOpen);
@@ -769,7 +779,7 @@
     $('bPath').addEventListener('keydown', (e) => { if (e.key === 'Enter') browser.load($('bPath').value.trim()); });
     $('browser').addEventListener('click', (e) => { if (e.target.id === 'browser') browser.close(); });
 
-    const need = () => { if (!viewer || !info) { toast('请先打开一张图片'); return false; } return true; };
+    const need = () => { if (!viewer || !info) { toast(t('msg.needImage')); return false; } return true; };
     $('btnFit').addEventListener('click', () => need() && viewer.viewport.goHome());
     $('btnOne').addEventListener('click', () => {
       if (!need()) return;
@@ -791,26 +801,26 @@
     // 画面调整
     $('btnAdjust').addEventListener('click', () => toggleAdjPanel());
     $('adjClose').addEventListener('click', () => toggleAdjPanel(false));
-    $('adjReset').addEventListener('click', () => { resetAdjust(); toast('画面参数已重置'); });
+    $('adjReset').addEventListener('click', () => { resetAdjust(); toast(t('adj.resetDone')); });
     $('adjCompare').addEventListener('click', () => setAdjCompare(!adjCompare));
     $('adjLive').addEventListener('change', applyAdjust);
 
     $('btnCache').addEventListener('click', async () => {
       try {
         const c = await api('/api/cache');
-        const ok = window.confirm(`磁盘缓存：${fmtBytes(c.bytes)}（${c.files} 个文件）\n位置：${c.root}\n\n确定要清空吗？清空后再次查看会重新生成。`);
+        const ok = window.confirm(t('msg.cacheConfirm', { size: fmtBytes(c.bytes), files: c.files, root: c.root }));
         if (!ok) return;
         await api('/api/cache', { method: 'DELETE' });
-        toast('缓存已清空');
+        toast(t('msg.cacheCleared'));
         if (info) startStatusPoll();
-      } catch (e) { toast('清理失败：' + e.message, true); }
+      } catch (e) { toast(t('msg.cacheFail', { msg: e.message }), true); }
     });
 
     $('btnQuit').addEventListener('click', async () => {
-      const ok = window.confirm('退出后后台服务会停止，下次双击桌面图标可重新启动。\n\n确定退出吗？');
+      const ok = window.confirm(t('msg.quitConfirm'));
       if (!ok) return;
       try { await api('/api/quit', { method: 'POST' }); } catch { /* ignore */ }
-      document.body.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#939bb0">服务已停止，可以关闭此窗口。</div>';
+      document.body.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#939bb0">${t('msg.stopped')}</div>`;
     });
 
     window.addEventListener('keydown', (e) => {
@@ -839,12 +849,34 @@
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => {
       e.preventDefault();
-      toast('请使用"打开图片"按钮选择文件（拖入无法获取本地路径）');
+      toast(t('msg.dropHint'));
+    });
+
+    // 语言切换：下拉框改语言后，重画所有由 JS 生成的文案
+    const sel = $('langSel');
+    if (sel) {
+      sel.innerHTML = '';
+      for (const l of window.LIV_I18N.langs()) {
+        const o = document.createElement('option');
+        o.value = l.code;
+        o.textContent = l.label;
+        sel.appendChild(o);
+      }
+      sel.value = window.LIV_I18N.getLang();
+      sel.addEventListener('change', () => window.LIV_I18N.setLang(sel.value));
+    }
+    window.LIV_I18N.onChange(() => {
+      buildAdjPanel();          // 调整面板的标签与分组标题
+      renderImageMeta();        // 标题栏与状态栏里的图片信息
+      updateZoomInfo();         // 层级括号里的"原始 / 1:N"
+      loadRecent();             // 最近文件列表
+      if (info) startStatusPoll();   // 构建状态与预览提示条
+      if (browser.dir) browser.load(browser.dir);
     });
   }
 
   function rotate(deg) {
-    if (!viewer || !info) { toast('请先打开一张图片'); return; }
+    if (!viewer || !info) { toast(t('msg.needImage')); return; }
     rotation = (rotation + deg + 360) % 360;
     viewer.viewport.setRotation(rotation);
   }
@@ -855,6 +887,7 @@
   }
 
   /* ------------------------------ 启动 ------------------------------ */
+  applyI18n();               // i18n.js 已填好静态文案，这里兜底一次（脚本顺序变动也安全）
   bind();
   loadRecent();
 

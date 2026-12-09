@@ -16,6 +16,7 @@ Built with Node.js, Express and [sharp](https://sharp.pixelplumbing.com/) (libvi
 - **Live navigator.** The minimap shows a highlighted sampling frame with a crosshair that tracks the current zoom ratio and viewport position in real time.
 - **Non-destructive image adjustments.** Exposure, brightness, contrast, highlights, shadows, gamma, colour temperature, tint, saturation and hue — applied live in the browser through an SVG filter chain. The source file is never modified, and when every slider is at its default the filter is removed entirely so the pixel-perfect display is unaffected.
 - **Desktop install.** One command installs the app to `%LOCALAPPDATA%`, creates Desktop and Start Menu shortcuts, and launches a chrome-less window.
+- **Bilingual interface.** Simplified Chinese and English, switchable live from the toolbar without losing the open image or the adjustment sliders. See [Interface language](#interface-language).
 - **Extras.** Pixel colour picker, 90° rotation, multi-page TIFF support, in-app folder browser, recent files list, disk cache management.
 
 ## Supported formats
@@ -98,6 +99,26 @@ Two details matter:
 - The filter declares `color-interpolation-filters="sRGB"`. Without it the browser computes in linear RGB, which lifts the mid-tones noticeably and makes colours disagree with conventional photo editors.
 - When all sliders sit at their defaults the filter is **removed entirely** (`filter: none`), so the pixel-perfect 1:1 display established by the integer-pixel canvas is completely unaffected.
 
+## Interface language
+
+The UI ships with **Simplified Chinese** and **English**. The language is chosen in this order:
+
+1. the `?lang=` query parameter — `?lang=en` or `?lang=zh` (also accepts `en-US`, `zh-CN`, `en-GB`, …)
+2. the last choice saved in `localStorage` (`liv.lang`)
+3. the browser's preferred language
+4. Simplified Chinese as the fallback
+
+You can switch at any time from the dropdown in the toolbar. Everything re-renders in place: the open image, the status bar, the adjustment panel and the recent-files list. Slider values and the active adjustment filter are preserved, so switching language mid-edit never loses your work.
+
+Translations live in a single file, `public/i18n.js`, as two flat dictionaries of the same keys. Markup is annotated with `data-i18n` attributes and dynamic strings call `t('key', { var: value })`.
+
+**Adding a language** takes two steps:
+
+1. add an entry to `LANGS` in `public/i18n.js` — `{ code: 'ja-JP', label: '日本語' }`
+2. add a matching `MESSAGES['ja-JP']` block
+
+Any key you leave out falls back to Simplified Chinese and logs a console warning, so a partial translation degrades gracefully instead of showing blanks. `tools/i18n-probe.js` fails the build if the dictionaries drift apart or if a key referenced by the markup or the script has no entry.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -163,6 +184,7 @@ The `tools/` folder contains the scripts used to validate correctness and sharpn
 | `probe.js` | Real-time CDP probe: drawn levels, hole ratio, navigator frame geometry |
 | `sharp-probe.js` | Measures pixel error and high-frequency energy against the source file |
 | `adjust-probe.js` | Verifies the adjustment panel: all 10 controls, effect direction, compare/reset, and that the default state leaves the filter detached |
+| `i18n-probe.js` | Verifies both dictionaries agree, that every referenced key exists, that `?lang=` and the toolbar dropdown work, and that switching language preserves slider state and the pixel-perfect display |
 | `adj-shot.js` | Screenshots the UI with the adjustment panel open and a set of parameters applied |
 | `compare-view.js` | Compares an exported canvas region against the source image |
 | `sharp-map.js` | Renders an error heat map for a screenshot region |

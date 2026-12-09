@@ -41,6 +41,13 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.primary:hover { background: #3f7df0; }
   button:disabled { opacity: .45; cursor: default; }
+  /* 语言下拉框：与按钮同一套外观，宽度按内容自适应 */
+  #langSel {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 6px; cursor: pointer; font: inherit;
+    transition: background .12s, border-color .12s;
+  }
+  #langSel:hover { background: #2b3142; border-color: #3d455c; }
   .file-title {
     max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--muted); padding: 0 6px;
@@ -180,7 +187,7 @@
 
   /* 画面调整面板 */
   #adjustPanel {
-    position: absolute; top: 10px; left: 10px; width: 292px; max-height: calc(100% - 20px);
+    position: absolute; top: 10px; left: 10px; width: 336px; max-height: calc(100% - 20px);
     display: none; flex-direction: column; z-index: 8;
     background: rgba(27, 31, 41, .97); border: 1px solid var(--line); border-radius: 10px;
     box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
@@ -199,10 +206,11 @@
   }
   .ap-group:first-child { margin-top: 2px; }
   .ap-row {
-    display: grid; grid-template-columns: 54px 1fr 68px;
+    /* 标签列留够宽度：中文最短 2 字，英文最长 Temperature，放不下会被滑块挤掉 */
+    display: grid; grid-template-columns: 88px 1fr 68px;
     align-items: center; gap: 8px; margin-bottom: 5px;
   }
-  .ap-row label { color: var(--muted); white-space: nowrap; }
+  .ap-row label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ap-row output {
     text-align: right; font-size: 12px; font-variant-numeric: tabular-nums;
     color: var(--text); white-space: nowrap;
@@ -247,74 +255,75 @@
 <body>
 <div id="app">
   <header>
-    <div class="brand">超大图片<b>查看器</b></div>
-    <button class="primary" id="btnOpen" title="打开图片 (Ctrl+O)">打开图片</button>
-    <button id="btnBrowse" title="在窗口内浏览文件夹">浏览…</button>
+    <div class="brand"><span data-i18n="app.brand.a">超大图片</span><b data-i18n="app.brand.b">查看器</b></div>
+    <button class="primary" id="btnOpen" data-i18n="tool.open" data-i18n-title="tool.open.title">打开图片</button>
+    <button id="btnBrowse" data-i18n="tool.browse" data-i18n-title="tool.browse.title">浏览…</button>
     <div class="sep"></div>
-    <button id="btnFit" title="适应窗口 (F)">适应窗口</button>
-    <button id="btnOne" title="1:1 原始像素 (1)">1:1</button>
-    <button id="btnZoomIn" title="放大 (+)">＋</button>
-    <button id="btnZoomOut" title="缩小 (-)">－</button>
-    <button id="btnRotL" title="向左旋转 90°">↺</button>
-    <button id="btnRotR" title="向右旋转 90°">↻</button>
-    <button id="btnFull" title="全屏 (F11)">全屏</button>
+    <button id="btnFit" data-i18n="tool.fit" data-i18n-title="tool.fit.title">适应窗口</button>
+    <button id="btnOne" data-i18n="tool.one" data-i18n-title="tool.one.title">1:1</button>
+    <button id="btnZoomIn" data-i18n-title="tool.zoomIn.title">＋</button>
+    <button id="btnZoomOut" data-i18n-title="tool.zoomOut.title">－</button>
+    <button id="btnRotL" data-i18n-title="tool.rotL.title">↺</button>
+    <button id="btnRotR" data-i18n-title="tool.rotR.title">↻</button>
+    <button id="btnFull" data-i18n="tool.full" data-i18n-title="tool.full.title">全屏</button>
     <div class="sep"></div>
-    <button id="btnAdjust" title="调整画面参数 (A)">调整</button>
+    <button id="btnAdjust" data-i18n="tool.adjust" data-i18n-title="tool.adjust.title">调整</button>
     <div id="pageBox" style="display:none">
       <div class="sep"></div>
-      <button id="btnPrevPage" title="上一页">‹</button>
+      <button id="btnPrevPage" data-i18n-title="tool.prevPage.title">‹</button>
       <span id="pageInfo" style="color:var(--muted)"></span>
-      <button id="btnNextPage" title="下一页">›</button>
+      <button id="btnNextPage" data-i18n-title="tool.nextPage.title">›</button>
     </div>
     <div class="spacer"></div>
     <div class="file-title" id="fileTitle"></div>
     <div class="sep"></div>
-    <button id="btnCache" title="查看/清理磁盘缓存">缓存</button>
-    <button id="btnQuit" title="退出并关闭后台服务">退出</button>
+    <select id="langSel" data-i18n-title="tool.lang.title" aria-label="Language"></select>
+    <button id="btnCache" data-i18n="tool.cache" data-i18n-title="tool.cache.title">缓存</button>
+    <button id="btnQuit" data-i18n="tool.quit" data-i18n-title="tool.quit.title">退出</button>
   </header>
 
   <main>
     <div id="underlay"></div>
     <div id="viewer"></div>
-    <div id="previewBar">正在生成预览…</div>
-    <div id="loading"><div class="spin"></div><span id="loadingText">正在打开…</span></div>
+    <div id="previewBar" data-i18n="status.previewBar">正在生成预览…</div>
+    <div id="loading"><div class="spin"></div><span id="loadingText" data-i18n="status.opening">正在打开…</span></div>
 
     <!-- 画面调整面板：全部为浏览器端实时预览，不修改原文件 -->
-    <aside id="adjustPanel" aria-label="画面调整">
+    <aside id="adjustPanel" data-i18n-aria="adj.title">
       <div class="ap-hd">
-        <span class="ttl">画面调整</span>
-        <button id="adjReset" title="全部恢复默认值">重置</button>
-        <button id="adjClose" title="关闭 (A)">✕</button>
+        <span class="ttl" data-i18n="adj.title">画面调整</span>
+        <button id="adjReset" data-i18n="adj.reset" data-i18n-title="adj.reset.title">重置</button>
+        <button id="adjClose" data-i18n-title="adj.close.title">✕</button>
       </div>
       <div class="ap-bd" id="adjBody"></div>
       <div class="ap-ft">
-        <label title="拖动滑块时即时生效"><input type="checkbox" id="adjLive" checked> 实时预览</label>
+        <label data-i18n-title="adj.live.title"><input type="checkbox" id="adjLive" checked> <span data-i18n="adj.live">实时预览</span></label>
         <span class="spacer"></span>
-        <button id="adjCompare" title="临时显示未调整的原图 (按住空格)">对比原图</button>
+        <button id="adjCompare" data-i18n="adj.compare" data-i18n-title="adj.compare.title">对比原图</button>
       </div>
     </aside>
 
     <div id="welcome">
       <div class="card">
-        <h1>超大图片查看器</h1>
-        <p class="sub">支持 10GB 以内的 JPG / PNG / TIFF / WebP / AVIF 等高清大图，按需加载，秒开不卡。</p>
+        <h1 data-i18n="app.title">超大图片查看器</h1>
+        <p class="sub" data-i18n="welcome.sub">支持 10GB 以内的 JPG / PNG / TIFF / WebP / AVIF 等高清大图，按需加载，秒开不卡。</p>
         <div class="row">
-          <button class="primary" id="wOpen">选择图片…</button>
-          <button id="wBrowse">浏览文件夹…</button>
+          <button class="primary" id="wOpen" data-i18n="welcome.pick">选择图片…</button>
+          <button id="wBrowse" data-i18n="welcome.browse">浏览文件夹…</button>
         </div>
         <div class="row">
-          <input id="wPath" placeholder="或直接粘贴图片完整路径，例如 D:\photos\big.tif" spellcheck="false">
-          <button id="wGo">打开</button>
+          <input id="wPath" data-i18n-placeholder="welcome.pathPlaceholder" placeholder="或直接粘贴图片完整路径，例如 D:\photos\big.tif" spellcheck="false">
+          <button id="wGo" data-i18n="welcome.go">打开</button>
         </div>
-        <div class="hint">大图不会整张读入内存：打开时只读取尺寸信息，画面按 512×512 瓦片逐块加载。</div>
+        <div class="hint" data-i18n="welcome.hint">大图不会整张读入内存：打开时只读取尺寸信息，画面按 512×512 瓦片逐块加载。</div>
 
         <div class="recent-title">
-          <span>最近打开</span>
-          <button id="wClearRecent" style="padding:2px 8px;font-size:12px">清空</button>
+          <span data-i18n="welcome.recent">最近打开</span>
+          <button id="wClearRecent" style="padding:2px 8px;font-size:12px" data-i18n="welcome.clear">清空</button>
         </div>
-        <div class="recent" id="recentList"><div class="empty">暂无记录</div></div>
+        <div class="recent" id="recentList"><div class="empty" data-i18n="welcome.empty">暂无记录</div></div>
 
-        <div class="keys">
+        <div class="keys" data-i18n-html="welcome.keys">
           <kbd>Ctrl</kbd>+<kbd>O</kbd> 打开　<kbd>F</kbd> 适应窗口　<kbd>1</kbd> 原始像素　<kbd>+</kbd>/<kbd>-</kbd> 缩放　<kbd>R</kbd> 旋转
           <kbd>方向键</kbd> 平移　<kbd>双击</kbd> 放大　鼠标滚轮缩放，按住左键拖动
         </div>
@@ -323,14 +332,14 @@
   </main>
 
   <footer>
-    <span><span class="k">尺寸</span><span class="v" id="stSize">—</span></span>
-    <span><span class="k">文件</span><span class="v" id="stFile">—</span></span>
-    <span><span class="k">缩放</span><span class="v" id="stZoom">—</span></span>
-    <span><span class="k">层级</span><span class="v" id="stLevel">—</span></span>
-    <span><span class="k">坐标</span><span class="v" id="stPos">—</span></span>
-    <span><span class="k">像素</span><span class="v" id="stPix"><span id="swatch"></span>—</span></span>
+    <span><span class="k" data-i18n="status.size">尺寸</span><span class="v" id="stSize">—</span></span>
+    <span><span class="k" data-i18n="status.file">文件</span><span class="v" id="stFile">—</span></span>
+    <span><span class="k" data-i18n="status.zoom">缩放</span><span class="v" id="stZoom">—</span></span>
+    <span><span class="k" data-i18n="status.level">层级</span><span class="v" id="stLevel">—</span></span>
+    <span><span class="k" data-i18n="status.pos">坐标</span><span class="v" id="stPos">—</span></span>
+    <span><span class="k" data-i18n="status.pixel">像素</span><span class="v" id="stPix"><span id="swatch"></span>—</span></span>
     <span class="spacer"></span>
-    <span class="pill" id="stBuild"><span class="dot"></span><span id="stBuildText">空闲</span><span class="bar"><i id="stBuildBar"></i></span></span>
+    <span class="pill" id="stBuild"><span class="dot"></span><span id="stBuildText" data-i18n="status.idle">空闲</span><span class="bar"><i id="stBuildBar"></i></span></span>
   </footer>
 </div>
 
@@ -338,15 +347,15 @@
 <div class="modal" id="browser">
   <div class="dialog">
     <div class="hd">
-      <button id="bUp">↑ 上级</button>
+      <button id="bUp" data-i18n="browser.up">↑ 上级</button>
       <input class="path" id="bPath" spellcheck="false">
-      <button id="bGo">前往</button>
+      <button id="bGo" data-i18n="browser.go">前往</button>
     </div>
     <div class="bd" id="bList"></div>
     <div class="ft">
       <div class="drives" id="bDrives"></div>
       <span class="spacer"></span>
-      <button id="bClose">关闭</button>
+      <button id="bClose" data-i18n="browser.close">关闭</button>
     </div>
   </div>
 </div>
@@ -354,6 +363,7 @@
 <div id="toast"></div>
 
 <script src="/osd/openseadragon.min.js"></script>
+<script src="/i18n.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
