@@ -65,8 +65,27 @@ function checkDictionaries() {
   for (const m of app.matchAll(/\bt\('([a-zA-Z0-9_.]+)'/g)) used.add(m[1]);
   for (const m of app.matchAll(/label: '(adj\.[a-zA-Z]+)'/g)) used.add(m[1]);
   for (const m of app.matchAll(/title: '(adj\.[a-zA-Z]+)'/g)) used.add(m[1]);
-  const missing = [...used].filter((k) => !zh.has(k));
+  const missing = [];
+  for (const k of used) {
+    if (zh.has(k)) continue;
+    if (k.endsWith('.')) {
+      // 动态拼接的前缀，例如 t('oc.mode.' + m)：字面量本身不是 key，
+      // 改为校验"该前缀下两套语言的词条齐全且数量一致"。
+      const zhN = [...zh].filter((x) => x.startsWith(k)).length;
+      const enN = [...en].filter((x) => x.startsWith(k)).length;
+      if (zhN >= 2 && zhN === enN) continue;
+      missing.push(`${k}（动态前缀 zh=${zhN} en=${enN}）`);
+      continue;
+    }
+    missing.push(k);
+  }
   ok(missing.length === 0, `代码引用的 ${used.size} 个 key 全部有词条`, missing);
+
+  // 超频（实验性）词条必须齐全：模式 3 个 + 状态 4 个
+  const ocKeys = ['oc.mode.off', 'oc.mode.smooth', 'oc.mode.enhance',
+    'oc.status.smooth', 'oc.status.enhance', 'oc.status.standby', 'oc.status.compare', 'oc.sel.title'];
+  const ocMissing = ocKeys.filter((k) => !zh.has(k) || !en.has(k));
+  ok(ocMissing.length === 0, '超频词条两套语言齐全', ocMissing);
 
   // 英文词条里不应残留中文（漏翻）
   const cjk = [...dictBody(src, 'en-US').matchAll(/[一-鿿]/g)].map((m) => m[0]);

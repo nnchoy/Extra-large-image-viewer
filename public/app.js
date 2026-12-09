@@ -10,6 +10,59 @@
   let rotation = 0;
   let smoothingOn = true;
 
+  /* ------------------------------ 超频（实验性） ------------------------------
+   * 额定显示精度 = 图像原生分辨率（1:1）。超过它之后最近邻插值会把每个源像素
+   * 复制成 N×N 方块；非整数倍（1.06×）时方块宽窄不一，观感最差。
+   *
+   * 超频只在 z > 1.0 时生效，1:1 及以下永远保持原行为（像素级无损）。
+   *   off     默认。最近邻，真实像素。
+   *   smooth  打开 OSD 的 imageSmoothingEnabled（浏览器双线性），消除栅格不均。
+   *   enhance 平滑 + SVG 卷积锐化补偿，抵消双线性的低通效应，边缘保持清晰。
+   *
+   * 这是观看偏好而非针对单张图的效果：换图不重置，选择记在 localStorage。
+   */
+  const OC_MODES = ['off', 'smooth', 'enhance'];
+  let ocMode = 'off';
+  let ocFilterReady = false;
+  let ocCompare = false;   // 按住空格：临时看真实像素
+
+  // 浏览器会把 style.filter 里的 url(#id) 规范化成 url("#id")（带引号）。
+  // 判断与摘除都必须同时兼容两种写法，否则"是否已挂载"永远判否 —— 每调一次就多叠一份，
+  // 锐化被叠加数倍，而且摘除时正则匹配不到、滤镜残留。
+  const OC_RE = /url\(["']?#livOcFilter["']?\)/;
+  const OC_RE_G = /\s*url\(["']?#livOcFilter["']?\)/g;
+  const ADJ_RE_G = /\s*url\(["']?#livAdjFilter["']?\)/g;
+  const stripFilter = (s, reG) => (s || '').replace(reG, '').trim();
+
+  function loadOcMode() {
+    try {
+      const v = localStorage.getItem('liv.oc');
+      if (OC_MODES.includes(v)) ocMode = v;
+    } catch { /* ignore */ }
+    const q = new URLSearchParams(location.search).get('oc');
+    if (OC_MODES.includes(q)) ocMode = q;   // 诊断覆盖项：?oc=off|smooth|enhance
+  }
+
+  function setOcMode(m) {
+    if (!OC_MODES.includes(m)) m = 'off';
+    ocMode = m;
+    try { localStorage.setItem('liv.oc', m); } catch { /* ignore */ }
+    // 插值开关是在 updateZoomInfo 里按 ocActive() 算的：切换模式必须重算一次，
+    // 否则"平滑/显示增强"只挂了滤镜、插值却还停在上一状态。
+    updateZoomInfo();
+    applyOc();
+    updateOcUI();
+  }
+
+  /** 当前是否处于"超频生效"状态：必须超过额定精度，且用户未在对比原图 */
+  function ocActive() {
+    if (ocMode === 'off' || ocCompare) return false;
+    if (!viewer || !info) return false;
+    try {
+      return viewer.viewport.viewportToImageZoom(viewer.viewport.getZoom()) > 1.0001;
+    } catch { return false; }
+  }
+
   /** 换图时清掉上一张的预览底图。必须在 viewer.open() 之前调用：
    *  状态轮询可能一帧就结束（图片已全部就绪），之后再重置就没人把它打开了。 */
   function resetUnderlay() {
@@ -150,6 +203,7 @@
       updateZoomInfo();
       setTimeout(() => { applyResponsiveNavigator(); fixNavigatorRegion(); }, 60);
       applyAdjust();          // 画布在 open 后才最终就绪，这里重新挂一次滤镜
+      applyOc();              // 超频滤镜同理（超频是观看偏好，换图不重置）
     });
     viewer.addHandler('tile-load-failed', (e) => {
       console.warn('瓦片加载失败', e.tile && e.tile.url);
@@ -251,13 +305,16 @@
     const down = Math.pow(2, info.maxLevel - lv);
     $('stLevel').textContent = `L${lv}/${info.maxLevel}` + (down > 1 ? t('status.levelDown', { n: down }) : t('status.levelFull'));
 
-    // 放大到 1:1 及以上时关闭插值平滑，逐像素锐利显示；缩小时保留平滑避免锯齿闪烁
+    // 放大到 1:1 及以上时关闭插值平滑，逐像素锐利显示；缩小时保留平滑避免锯齿闪烁。
+    // 超频开启且超过额定精度时，用户选择优先 —— 但 1:1 及以下永远不变。
     const forced = new URLSearchParams(location.search).get('smooth');
-    const smooth = forced === '0' ? false : forced === '1' ? true : (z < 0.999);
+    const smooth = forced === '0' ? false : forced === '1' ? true
+      : (z < 0.999) || ocActive();
     if (smooth !== smoothingOn) {
       smoothingOn = smooth;
       try { viewer.drawer.setImageSmoothingEnabled(smooth); } catch { /* ignore */ }
     }
+    applyOc();   // 锐化补偿依赖当前缩放与平滑状态
   }
 
   /**
@@ -708,9 +765,11 @@
     const btn = $('btnAdjust');
     if (btn) btn.classList.toggle('on', !isAdjDefault());
 
-    // 默认值或"对比原图"时整体摘除滤镜 —— 保证 1:1 像素级无损显示不受影响
+    // 默认值或"对比原图"时摘除调整滤镜 —— 保证 1:1 像素级无损显示不受影响。
+    // 超频滤镜独立挂载（见 applyOc），这里只管自己那一份，摘除后交回 applyOc。
     if (isAdjDefault() || adjCompare) {
-      for (const t of targets) t.style.filter = '';
+      for (const t of targets) t.style.filter = stripFilter(t.style.filter, ADJ_RE_G);
+      applyOc();
       return;
     }
 
@@ -731,7 +790,13 @@
     $('adjHue').setAttribute('values', adjState.hue);
     $('adjSat').setAttribute('values', (1 + adjState.saturation / 100).toFixed(4));
 
-    for (const el of targets) el.style.filter = 'url(#livAdjFilter)';
+    // 保留可能已挂载的超频滤镜，两者串在同一个 filter 里
+    for (const el of targets) {
+      const cur = el.style.filter || '';
+      const oc = OC_RE.test(cur) ? ' url(#livOcFilter)' : '';
+      el.style.filter = 'url(#livAdjFilter)' + oc;
+    }
+    applyOc();
   }
 
   function buildAdjPanel() {
@@ -785,6 +850,115 @@
     }
   }
 
+  /* ------------------------------ 超频：锐化补偿 ------------------------------ */
+
+  /**
+   * 反锐化掩模（unsharp mask），接在双线性插值后面。
+   *
+   * 双线性的问题是"低通"：边缘被抹平。卷积核
+   *     [ 0  -a   0 ]
+   *     [-a  1+4a -a]
+   *     [ 0  -a   0 ]
+   * 等价于 原图 + a·(原图 - 模糊)，把被抹平的边缘重新提起来，观感接近双三次。
+   * a 取 0.6：再大会放大噪点、并在文字边缘产生白边。
+   *
+   * 注意：feConvolveMatrix 的 kernelMatrix 是"除以 divisor 之后"的值，
+   * 这里 divisor=1，核内各值之和正好是 1，平坦区域不会整体变亮或变暗。
+   */
+  function ensureOcFilter() {
+    if (ocFilterReady) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const mk = (name, attrs) => {
+      const el = document.createElementNS(NS, name);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      return el;
+    };
+    const svg = mk('svg', { width: 0, height: 0, 'aria-hidden': 'true' });
+    svg.style.position = 'absolute';
+    const f = mk('filter', {
+      id: 'livOcFilter',
+      'color-interpolation-filters': 'sRGB',
+      x: '0', y: '0', width: '100%', height: '100%'
+    });
+    const a = 0.6;
+    const c = 1 + 4 * a;
+    f.appendChild(mk('feConvolveMatrix', {
+      id: 'ocSharp',
+      order: '3 3',
+      kernelMatrix: `0 ${-a} 0 ${-a} ${c} ${-a} 0 ${-a} 0`,
+      divisor: '1',
+      bias: '0',
+      // 边缘取相邻像素而不是补黑，否则画布四周会镶一圈暗边
+      edgeMode: 'duplicate',
+      preserveAlpha: 'true'
+    }));
+    svg.appendChild(f);
+    document.body.appendChild(svg);
+    ocFilterReady = true;
+  }
+
+  /** 超频的滤镜挂载。与调整滤镜共存：两者串在同一个 filter 里，互不覆盖。 */
+  function applyOc() {
+    // 超频只针对"超过原始分辨率"的主画面。导航缩略图永远是缩小显示，
+    // 挂锐化滤镜没有任何意义，只会白白增加合成开销 —— 所以不挂。
+    const targets = [];
+    const ul = $('underlay');
+    if (ul) targets.push(ul);
+    try {
+      const c = viewer && viewer.drawer && viewer.drawer.canvas;
+      if (c && !targets.includes(c)) targets.push(c);
+    } catch { /* ignore */ }
+    if (!targets.length) return;
+
+    const want = ocActive() && ocMode === 'enhance';
+    if (want) ensureOcFilter();
+    for (const el of targets) {
+      const cur = el.style.filter || '';
+      if (want) {
+        // 先把可能重复的旧份数清干净再挂一份，保证任何路径下都只有一份
+        const base = stripFilter(cur, OC_RE_G);
+        el.style.filter = (base ? base + ' ' : '') + 'url(#livOcFilter)';
+      } else if (OC_RE.test(cur)) {
+        el.style.filter = stripFilter(cur, OC_RE_G);
+      }
+    }
+    updateOcUI();
+  }
+
+  /** 工具栏下拉框与状态栏提示 */
+  function updateOcUI() {
+    const sel = $('ocSel');
+    if (sel && sel.value !== ocMode) sel.value = ocMode;
+    const btn = $('btnOc');
+    if (btn) btn.classList.toggle('on', ocMode !== 'off');
+    const st = $('stOc');
+    if (st) {
+      const on = ocMode !== 'off';
+      st.style.display = on ? '' : 'none';
+      if (on) {
+        const label = ocCompare
+          ? t('oc.status.compare')
+          : ocActive() ? t('oc.status.' + ocMode) : t('oc.status.standby');
+        // 只能写内层 #stOcText：直接写 st.textContent 会把圆点和该容器一起冲掉
+        const txt = $('stOcText');
+        if (txt) txt.textContent = label; else st.textContent = label;
+      }
+    }
+  }
+
+  function buildOcSelect() {
+    const sel = $('ocSel');
+    if (!sel) return;
+    sel.innerHTML = '';
+    for (const m of OC_MODES) {
+      const o = document.createElement('option');
+      o.value = m;
+      o.textContent = t('oc.mode.' + m);
+      sel.appendChild(o);
+    }
+    sel.value = ocMode;
+  }
+
   function resetAdjust() {
     for (const a of ADJ) adjState[a.key] = a.def;
     for (const row of document.querySelectorAll('#adjBody .ap-row')) {
@@ -819,6 +993,10 @@
     const b = $('adjCompare');
     if (b) b.classList.toggle('on', adjCompare);
     applyAdjust();
+    // 空格同时也是超频的"看真实像素"键：两个滤镜一起摘掉，插值也要一起关掉
+    ocCompare = adjCompare;
+    updateZoomInfo();
+    applyOc();
   }
 
   /* ------------------------------ 事件绑定 ------------------------------ */
@@ -867,6 +1045,9 @@
     $('adjClose').addEventListener('click', () => toggleAdjPanel(false));
     $('adjReset').addEventListener('click', () => { resetAdjust(); toast(t('adj.resetDone')); });
     $('adjCompare').addEventListener('click', () => setAdjCompare(!adjCompare));
+
+    const ocSel = $('ocSel');
+    if (ocSel) ocSel.addEventListener('change', () => setOcMode(ocSel.value));
     $('adjLive').addEventListener('change', applyAdjust);
 
     $('btnCache').addEventListener('click', async () => {
@@ -927,7 +1108,7 @@
         sel.appendChild(o);
       }
       sel.value = window.LIV_I18N.getLang();
-      sel.addEventListener('change', () => window.LIV_I18N.setLang(sel.value));
+      sel.addEventListener('change', () => { window.LIV_I18N.setLang(sel.value); buildOcSelect(); updateOcUI(); });
     }
     window.LIV_I18N.onChange(() => {
       buildAdjPanel();          // 调整面板的标签与分组标题
@@ -952,7 +1133,10 @@
 
   /* ------------------------------ 启动 ------------------------------ */
   applyI18n();               // i18n.js 已填好静态文案，这里兜底一次（脚本顺序变动也安全）
+  loadOcMode();              // 读回超频选择（必须在 buildOcSelect 之前）
   bind();
+  buildOcSelect();
+  updateOcUI();
   loadRecent();
 
   // 支持从命令行传入图片路径：/?open=...

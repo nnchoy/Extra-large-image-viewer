@@ -18,6 +18,7 @@ Built with Node.js, Express and [sharp](https://sharp.pixelplumbing.com/) (libvi
 - **Desktop install.** One command installs the app to `%LOCALAPPDATA%`, creates Desktop and Start Menu shortcuts, and launches a chrome-less window.
 - **Bilingual interface.** Simplified Chinese and English, switchable live from the toolbar without losing the open image or the adjustment sliders. See [Interface language](#interface-language).
 - **Adapts to unusual displays.** Ultrawide (21:9, 32:9), portrait and small windows are all handled: the canvas follows the window exactly, and the toolbar, status bar, navigator and adjustment panel reflow instead of being clipped. See [Display modes](#display-modes).
+- **Optional overclock beyond native resolution.** Zooming past 1:1 normally shows hard nearest-neighbour blocks. An experimental selector lets you switch to smooth interpolation or to smooth plus sharpening compensation. Off by default, and never active at 1:1 or below. See [Overclock (experimental)](#overclock-experimental).
 - **Extras.** Pixel colour picker, 90° rotation, multi-page TIFF support, in-app folder browser, recent files list, disk cache management.
 
 ## Supported formats
@@ -140,6 +141,38 @@ Three things make this work:
 
 Verified by `tools/layout-probe.js` across nine window sizes (84 checks: nothing clipped, no horizontal overflow, no overlapping controls, navigator inside the window, canvas still on integer pixels, and the panel auto-collapsing on narrow windows).
 
+## Overclock (experimental)
+
+The rated display precision of an image is its native resolution (1:1). Past that point the viewer uses nearest-neighbour scaling, which is the honest thing to do — you see real pixels — but it has a cost: every source pixel becomes an N×N block, and at non-integer ratios (1.06×, 1.3×) the blocks come out unevenly wide, which looks like a broken grid.
+
+The overclock selector in the toolbar offers three modes:
+
+| Mode | Behaviour |
+| --- | --- |
+| Off (default) | Nearest neighbour. True pixels, blocky past 1:1. |
+| Smooth | Turns on bilinear interpolation past 1:1. Even, but soft — bilinear is a low-pass filter that blurs edges. |
+| Enhance | Smooth, plus an unsharp-mask pass that puts the lost edge contrast back. |
+
+Three rules keep it safe:
+
+- **It only ever acts above 1:1.** At 1:1 and below the display is bit-for-bit identical to the default behaviour, so the pixel-perfect guarantee is untouched. The status bar shows "idle" while you are at or below native resolution.
+- **It is off by default.** Nothing changes unless you pick a mode, and the choice is a viewing preference: it survives switching images and is remembered in `localStorage`.
+- **Hold `Space` to see the truth.** The overclock filter and the interpolation are both suspended while the key is held, so you can compare against the real pixels at the same zoom.
+
+How the sharpening works: the SVG `feConvolveMatrix` kernel
+
+```
+[ 0  -a   0 ]
+[-a  1+4a -a]
+[ 0  -a   0 ]
+```
+
+is equivalent to *original + a·(original − blurred)*. With `divisor = 1` the kernel sums to exactly 1, so flat areas are not brightened or darkened. `a = 0.6` was chosen empirically: larger values amplify noise and put a light halo around text. `edgeMode="duplicate"` avoids the dark frame that zero-padding would produce around the canvas.
+
+Measured on a test image at 1.6× (mean absolute Laplacian energy over the picture area — higher is sharper): off 42.0, smooth 18.0, enhance 52.6. In other words, smoothing really does lose detail, and the compensation recovers it.
+
+Verified by `tools/oc-probe.js` (35 checks): default off, no filter and no interpolation at 1:1 or below, exactly one filter instance after repeated remounts, the filter fully detached while `Space` is held and restored afterwards, coexistence with the adjustment filter, and persistence across reloads.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -205,6 +238,7 @@ The `tools/` folder contains the scripts used to validate correctness and sharpn
 | `probe.js` | Real-time CDP probe: drawn levels, hole ratio, navigator frame geometry |
 | `sharp-probe.js` | Measures pixel error and high-frequency energy against the source file |
 | `adjust-probe.js` | Verifies the adjustment panel: all 10 controls, effect direction, compare/reset, and that the default state leaves the filter detached |
+| `oc-probe.js` | Verifies the overclock modes: never active at 1:1 or below, exactly one filter instance, suspended while `Space` is held, coexisting with the adjustment filter, and persistent across reloads |
 | `i18n-probe.js` | Verifies both dictionaries agree, that every referenced key exists, that `?lang=` and the toolbar dropdown work, and that switching language preserves slider state and the pixel-perfect display |
 | `layout-probe.js` | Measures nine window sizes (16:9, 21:9, 32:9, 16:10, 4:3, portrait, small and very narrow) and fails on clipped controls, horizontal overflow, overlapping elements, an out-of-window navigator or a non-integer canvas |
 | `nav-diag.js` | Diagnostic: reports viewer and navigator geometry at each window size to confirm both follow the window |

@@ -48,6 +48,18 @@
     transition: background .12s, border-color .12s;
   }
   #langSel:hover { background: #2b3142; border-color: #3d455c; }
+
+  /* 超频下拉框：与语言框同一套外观；开启时边框用 warn 色提示"当前非原始像素" */
+  #ocSel {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 6px; cursor: pointer; font: inherit;
+    transition: background .12s, border-color .12s;
+  }
+  #ocSel:hover { background: #2b3142; border-color: #3d455c; }
+  #ocSel.on { border-color: var(--warn); color: var(--warn); }
+  /* 状态栏超频提示 */
+  #stOc { color: var(--warn); }
+  #stOc .dot { background: var(--warn); }
   .file-title {
     max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--muted); padding: 0 6px;
@@ -345,6 +357,7 @@
     <button id="btnFull" data-i18n="tool.full" data-i18n-title="tool.full.title">全屏</button>
     <div class="sep"></div>
     <button id="btnAdjust" data-i18n="tool.adjust" data-i18n-title="tool.adjust.title">调整</button>
+    <select id="ocSel" data-i18n-title="oc.sel.title" aria-label="Overclock"></select>
     <div id="pageBox" style="display:none">
       <div class="sep"></div>
       <button id="btnPrevPage" data-i18n-title="tool.prevPage.title">‹</button>
@@ -416,6 +429,7 @@
     <span><span class="k" data-i18n="status.pos">坐标</span><span class="v" id="stPos">—</span></span>
     <span><span class="k" data-i18n="status.pixel">像素</span><span class="v" id="stPix"><span id="swatch"></span>—</span></span>
     <span class="spacer"></span>
+    <span class="pill" id="stOc" style="display:none"><span class="dot"></span><span id="stOcText"></span></span>
     <span class="pill" id="stBuild"><span class="dot"></span><span id="stBuildText" data-i18n="status.idle">空闲</span><span class="bar"><i id="stBuildBar"></i></span></span>
   </footer>
 </div>

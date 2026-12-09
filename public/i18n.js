@@ -124,7 +124,16 @@
       'msg.cacheCleared': '缓存已清空',
       'msg.cacheFail': '清理失败：{msg}',
       'msg.quitConfirm': '退出后后台服务会停止，下次双击桌面图标可重新启动。\n\n确定退出吗？',
-      'msg.stopped': '服务已停止，可以关闭此窗口。'
+      'msg.stopped': '服务已停止，可以关闭此窗口。',
+
+      'oc.sel.title': '超频：超过原始分辨率后的显示方式（实验性）',
+      'oc.mode.off': '超频：关',
+      'oc.mode.smooth': '超频：平滑',
+      'oc.mode.enhance': '超频：显示增强',
+      'oc.status.smooth': '超频 · 平滑',
+      'oc.status.enhance': '超频 · 显示增强',
+      'oc.status.standby': '超频待命（1:1 以内不生效）',
+      'oc.status.compare': '对比原始像素'
     },
 
     'en-US': {
@@ -231,7 +240,16 @@
       'msg.cacheCleared': 'Cache cleared',
       'msg.cacheFail': 'Failed to clear: {msg}',
       'msg.quitConfirm': 'The background service will stop after quitting. Double-click the desktop icon to start it again.\n\nQuit now?',
-      'msg.stopped': 'Service stopped. You can close this window.'
+      'msg.stopped': 'Service stopped. You can close this window.',
+
+      'oc.sel.title': 'Overclock: how to display beyond the original resolution (experimental)',
+      'oc.mode.off': 'Overclock: off',
+      'oc.mode.smooth': 'Overclock: smooth',
+      'oc.mode.enhance': 'Overclock: enhance',
+      'oc.status.smooth': 'Overclock · smooth',
+      'oc.status.enhance': 'Overclock · enhance',
+      'oc.status.standby': 'Overclock idle (inactive at 1:1 and below)',
+      'oc.status.compare': 'Comparing original pixels'
     }
   };
 
