@@ -178,6 +178,49 @@
     color: var(--warn); font-size: 12px; white-space: nowrap;
   }
 
+  /* 画面调整面板 */
+  #adjustPanel {
+    position: absolute; top: 10px; left: 10px; width: 292px; max-height: calc(100% - 20px);
+    display: none; flex-direction: column; z-index: 8;
+    background: rgba(27, 31, 41, .97); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+  }
+  #adjustPanel.open { display: flex; }
+  .ap-hd {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  .ap-hd .ttl { flex: 1; font-weight: 600; }
+  .ap-hd button { padding: 2px 8px; font-size: 12px; }
+  .ap-bd { flex: 1; overflow: auto; padding: 8px 12px 10px; }
+  .ap-group {
+    margin: 10px 0 6px; color: #6f7890; font-size: 11px;
+    letter-spacing: .6px; text-transform: uppercase;
+  }
+  .ap-group:first-child { margin-top: 2px; }
+  .ap-row {
+    display: grid; grid-template-columns: 54px 1fr 68px;
+    align-items: center; gap: 8px; margin-bottom: 5px;
+  }
+  .ap-row label { color: var(--muted); white-space: nowrap; }
+  .ap-row output {
+    text-align: right; font-size: 12px; font-variant-numeric: tabular-nums;
+    color: var(--text); white-space: nowrap;
+  }
+  .ap-row.changed label { color: var(--accent2); }
+  .ap-row.changed output { color: var(--accent2); }
+  .ap-row input[type=range] {
+    width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer;
+  }
+  .ap-ft {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    border-top: 1px solid var(--line); color: var(--muted); font-size: 12px;
+    flex: 0 0 auto;
+  }
+  .ap-ft button { padding: 3px 10px; font-size: 12px; }
+  #adjCompare.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #btnAdjust.on { border-color: var(--accent); color: var(--accent2); }
+
   /* toast */
   #toast {
     position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%);
@@ -215,6 +258,8 @@
     <button id="btnRotL" title="向左旋转 90°">↺</button>
     <button id="btnRotR" title="向右旋转 90°">↻</button>
     <button id="btnFull" title="全屏 (F11)">全屏</button>
+    <div class="sep"></div>
+    <button id="btnAdjust" title="调整画面参数 (A)">调整</button>
     <div id="pageBox" style="display:none">
       <div class="sep"></div>
       <button id="btnPrevPage" title="上一页">‹</button>
@@ -233,6 +278,21 @@
     <div id="viewer"></div>
     <div id="previewBar">正在生成预览…</div>
     <div id="loading"><div class="spin"></div><span id="loadingText">正在打开…</span></div>
+
+    <!-- 画面调整面板：全部为浏览器端实时预览，不修改原文件 -->
+    <aside id="adjustPanel" aria-label="画面调整">
+      <div class="ap-hd">
+        <span class="ttl">画面调整</span>
+        <button id="adjReset" title="全部恢复默认值">重置</button>
+        <button id="adjClose" title="关闭 (A)">✕</button>
+      </div>
+      <div class="ap-bd" id="adjBody"></div>
+      <div class="ap-ft">
+        <label title="拖动滑块时即时生效"><input type="checkbox" id="adjLive" checked> 实时预览</label>
+        <span class="spacer"></span>
+        <button id="adjCompare" title="临时显示未调整的原图 (按住空格)">对比原图</button>
+      </div>
+    </aside>
 
     <div id="welcome">
       <div class="card">

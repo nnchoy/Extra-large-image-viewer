@@ -142,6 +142,7 @@
       applyViewFromQuery();
       updateZoomInfo();
       setTimeout(fixNavigatorRegion, 60);
+      applyAdjust();          // 画布在 open 后才最终就绪，这里重新挂一次滤镜
     });
     viewer.addHandler('tile-load-failed', (e) => {
       console.warn('瓦片加载失败', e.tile && e.tile.url);
@@ -175,6 +176,7 @@
     lockIntegerCanvasSize();
     if (viewer) {
       try { viewer.viewport.resize(); } catch { /* ignore */ }
+      applyAdjust();          // 画布可能被重建，重新挂一次滤镜
     }
   });
 
@@ -340,6 +342,7 @@
       info = data;
       rotation = 0;
       resetUnderlay();
+      resetAdjust();          // 换图时恢复默认参数（滤镜只作用于当前这张图）
       const v = ensureViewer();
       v.viewport.setRotation(0);
       v.open(makeSource(data));
@@ -522,6 +525,228 @@
     }
   };
 
+  /* ------------------------------ 画面调整 ------------------------------ */
+  /**
+   * 画面参数调整（亮度 / 对比度 / 饱和度 / 色温 / 曝光 / 伽马 / 色相 / 色调 / 高光 / 阴影）。
+   *
+   * 全部在浏览器端用一条 SVG 滤镜链实时预览，不修改原文件、也不改动服务端瓦片：
+   *   1) feColorMatrix(matrix)      色温 + 色调（逐通道增益）
+   *   2) feComponentTransfer(table) 曝光 / 伽马 / 对比度 / 高光 / 阴影 / 亮度
+   *                                 —— 六项合并成同一条 256 点查找表，避免多级串联累积误差
+   *   3) feColorMatrix(hueRotate)   色相
+   *   4) feColorMatrix(saturate)    饱和度
+   *
+   * 关键点：
+   *   - 滤镜必须声明 color-interpolation-filters="sRGB"，否则浏览器会在线性空间运算，
+   *     中间调会被明显提亮，颜色与常见修图软件不一致。
+   *   - 所有参数都是默认值时**整体摘除滤镜**（filter:none），保证已经修好的
+   *     1:1 像素级无损显示不受任何影响。
+   *   - 曝光按真实 EV 档位在线性光下计算（2^EV），而不是直接在 sRGB 上乘系数。
+   */
+  const ADJ = [
+    { key: 'exposure',    label: '曝光',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + (v / 50).toFixed(2) + ' EV' },
+    { key: 'brightness',  label: '亮度',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'contrast',    label: '对比度', min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'highlights',  label: '高光',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'shadows',     label: '阴影',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'gamma',       label: '伽马',   min: 20,   max: 300, def: 100, fmt: (v) => (v / 100).toFixed(2) },
+    { key: 'temperature', label: '色温',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'tint',        label: '色调',   min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'saturation',  label: '饱和度', min: -100, max: 100, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v },
+    { key: 'hue',         label: '色相',   min: -180, max: 180, def: 0,   fmt: (v) => (v >= 0 ? '+' : '') + v + '°' }
+  ];
+  const ADJ_GROUPS = [
+    { title: '光线', keys: ['exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'gamma'] },
+    { title: '色彩', keys: ['temperature', 'tint', 'saturation', 'hue'] }
+  ];
+  const adjState = {};
+  for (const a of ADJ) adjState[a.key] = a.def;
+  let adjCompare = false;      // 按住"对比原图"时临时摘掉滤镜
+  let adjFilterReady = false;
+
+  const srgb2lin = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lin2srgb = (l) => (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055);
+
+  function isAdjDefault() {
+    return ADJ.every((a) => adjState[a.key] === a.def);
+  }
+
+  /** 把六项色调参数合并成一条 256 点查找表（sRGB 空间） */
+  function buildToneTable() {
+    const N = 256;
+    const ev = adjState.exposure / 50;                 // -2 … +2 EV
+    const gain = Math.pow(2, ev);
+    const gamma = Math.max(0.1, adjState.gamma / 100);
+    const slope = Math.max(0, 1 + adjState.contrast / 100);
+    const hi = adjState.highlights / 100;
+    const sh = adjState.shadows / 100;
+    const bright = adjState.brightness / 100 * 0.35;
+    const out = new Array(N);
+    for (let i = 0; i < N; i++) {
+      let x = i / (N - 1);
+      // 1) 曝光：在线性光下乘 2^EV，再转回 sRGB
+      if (gain !== 1) x = lin2srgb(Math.min(1, srgb2lin(x) * gain));
+      // 2) 伽马
+      if (gamma !== 1) x = Math.pow(Math.max(0, x), 1 / gamma);
+      // 3) 对比度：以中灰 0.5 为支点
+      if (slope !== 1) x = (x - 0.5) * slope + 0.5;
+      // 4) 高光 / 阴影：分别只影响亮部与暗部，权重随距离平滑衰减
+      if (sh !== 0) x += sh * 0.30 * Math.pow(1 - Math.min(1, Math.max(0, x)), 2);
+      if (hi !== 0) x += hi * 0.30 * Math.pow(Math.min(1, Math.max(0, x)), 2);
+      // 5) 亮度：整体偏移
+      if (bright !== 0) x += bright;
+      out[i] = Math.min(1, Math.max(0, x)).toFixed(4);
+    }
+    return out.join(' ');
+  }
+
+  function ensureAdjFilter() {
+    if (adjFilterReady) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const mk = (name, attrs) => {
+      const el = document.createElementNS(NS, name);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      return el;
+    };
+    const svg = mk('svg', { width: 0, height: 0, 'aria-hidden': 'true' });
+    svg.style.position = 'absolute';
+    const f = mk('filter', {
+      id: 'livAdjFilter',
+      'color-interpolation-filters': 'sRGB',   // 关键：默认 linearRGB 会让中间调偏亮
+      x: '0', y: '0', width: '100%', height: '100%'
+    });
+    f.appendChild(mk('feColorMatrix', { id: 'adjWB', type: 'matrix' }));
+
+    const ct = mk('feComponentTransfer', { id: 'adjTone' });
+    for (const ch of ['R', 'G', 'B']) ct.appendChild(mk('feFunc' + ch, { type: 'table' }));
+    ct.appendChild(mk('feFuncA', { type: 'identity' }));
+    f.appendChild(ct);
+
+    f.appendChild(mk('feColorMatrix', { id: 'adjHue', type: 'hueRotate' }));
+    f.appendChild(mk('feColorMatrix', { id: 'adjSat', type: 'saturate' }));
+    svg.appendChild(f);
+    document.body.appendChild(svg);
+    adjFilterReady = true;
+  }
+
+  /** 把当前参数写进滤镜，并挂到画布与预览底图上 */
+  function applyAdjust() {
+    const targets = [];
+    const ul = $('underlay');
+    if (ul) targets.push(ul);
+    // 主画布 + 导航缩略图（保持所见一致；导航的黄色取样框是独立元素，不受影响）
+    for (const dr of [viewer && viewer.drawer, viewer && viewer.navigator && viewer.navigator.drawer]) {
+      try {
+        const c = dr && dr.canvas;
+        if (c && !targets.includes(c)) targets.push(c);
+      } catch { /* ignore */ }
+    }
+
+    const btn = $('btnAdjust');
+    if (btn) btn.classList.toggle('on', !isAdjDefault());
+
+    // 默认值或"对比原图"时整体摘除滤镜 —— 保证 1:1 像素级无损显示不受影响
+    if (isAdjDefault() || adjCompare) {
+      for (const t of targets) t.style.filter = '';
+      return;
+    }
+
+    ensureAdjFilter();
+    const t = adjState.temperature / 100;   // +暖 / -冷
+    const m = adjState.tint / 100;          // +品红 / -绿
+    const rG = 1 + 0.20 * t;
+    const gG = 1 - 0.12 * m;
+    const bG = 1 - 0.20 * t;
+    $('adjWB').setAttribute('values',
+      `${rG.toFixed(4)} 0 0 0 0  0 ${gG.toFixed(4)} 0 0 0  0 0 ${bG.toFixed(4)} 0 0  0 0 0 1 0`);
+
+    const table = buildToneTable();
+    for (const ch of ['R', 'G', 'B']) {
+      $('adjTone').querySelector('feFunc' + ch).setAttribute('tableValues', table);
+    }
+
+    $('adjHue').setAttribute('values', adjState.hue);
+    $('adjSat').setAttribute('values', (1 + adjState.saturation / 100).toFixed(4));
+
+    for (const el of targets) el.style.filter = 'url(#livAdjFilter)';
+  }
+
+  function buildAdjPanel() {
+    const body = $('adjBody');
+    if (!body || body.dataset.built) return;
+    body.dataset.built = '1';
+    for (const g of ADJ_GROUPS) {
+      const h = document.createElement('div');
+      h.className = 'ap-group';
+      h.textContent = g.title;
+      body.appendChild(h);
+      for (const key of g.keys) {
+        const a = ADJ.find((x) => x.key === key);
+        const row = document.createElement('div');
+        row.className = 'ap-row';
+        row.dataset.key = key;
+        const lab = document.createElement('label');
+        lab.textContent = a.label;
+        const inp = document.createElement('input');
+        inp.type = 'range';
+        inp.min = a.min; inp.max = a.max; inp.step = 1; inp.value = a.def;
+        inp.title = '双击恢复默认值';
+        const out = document.createElement('output');
+        out.textContent = a.fmt(a.def);
+        const sync = () => {
+          out.textContent = a.fmt(adjState[key]);
+          row.classList.toggle('changed', adjState[key] !== a.def);
+        };
+        inp.addEventListener('input', () => {
+          adjState[key] = Number(inp.value);
+          sync();
+          if ($('adjLive').checked) applyAdjust();
+        });
+        // 关闭实时预览时，松手才生效
+        inp.addEventListener('change', () => {
+          adjState[key] = Number(inp.value);
+          sync();
+          applyAdjust();
+        });
+        inp.addEventListener('dblclick', () => {
+          adjState[key] = a.def;
+          inp.value = a.def;
+          sync();
+          applyAdjust();
+        });
+        row.appendChild(lab); row.appendChild(inp); row.appendChild(out);
+        body.appendChild(row);
+      }
+    }
+  }
+
+  function resetAdjust() {
+    for (const a of ADJ) adjState[a.key] = a.def;
+    for (const row of document.querySelectorAll('#adjBody .ap-row')) {
+      const a = ADJ.find((x) => x.key === row.dataset.key);
+      const inp = row.querySelector('input');
+      inp.value = a.def;
+      row.querySelector('output').textContent = a.fmt(a.def);
+      row.classList.remove('changed');
+    }
+    applyAdjust();
+  }
+
+  function toggleAdjPanel(force) {
+    buildAdjPanel();
+    const p = $('adjustPanel');
+    const open = force === undefined ? !p.classList.contains('open') : force;
+    p.classList.toggle('open', open);
+    if (open) applyAdjust();
+  }
+
+  function setAdjCompare(on) {
+    adjCompare = !!on;
+    const b = $('adjCompare');
+    if (b) b.classList.toggle('on', adjCompare);
+    applyAdjust();
+  }
+
   /* ------------------------------ 事件绑定 ------------------------------ */
   function bind() {
     const nativeOpen = async () => {
@@ -563,6 +788,13 @@
     $('btnPrevPage').addEventListener('click', () => info && info.page > 0 && openPath(info.path, info.page - 1));
     $('btnNextPage').addEventListener('click', () => info && info.page < info.pages - 1 && openPath(info.path, info.page + 1));
 
+    // 画面调整
+    $('btnAdjust').addEventListener('click', () => toggleAdjPanel());
+    $('adjClose').addEventListener('click', () => toggleAdjPanel(false));
+    $('adjReset').addEventListener('click', () => { resetAdjust(); toast('画面参数已重置'); });
+    $('adjCompare').addEventListener('click', () => setAdjCompare(!adjCompare));
+    $('adjLive').addEventListener('change', applyAdjust);
+
     $('btnCache').addEventListener('click', async () => {
       try {
         const c = await api('/api/cache');
@@ -583,15 +815,24 @@
 
     window.addEventListener('keydown', (e) => {
       if (isTyping(e)) return;
-      if (e.key === 'Escape') { browser.close(); return; }
+      if (e.key === 'Escape') {
+        if ($('adjustPanel').classList.contains('open')) { toggleAdjPanel(false); return; }
+        browser.close();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); nativeOpen(); return; }
       if (!viewer || !info) return;
       const k = e.key.toLowerCase();
       if (k === 'f') viewer.viewport.goHome();
       else if (k === '1') { viewer.viewport.zoomTo(viewer.viewport.imageToViewportZoom(1)); viewer.viewport.applyConstraints(); }
       else if (k === 'r') rotate(90);
+      else if (k === 'a') toggleAdjPanel();
+      else if (k === ' ') { e.preventDefault(); setAdjCompare(true); }
       else if (k === '+' || k === '=') viewer.viewport.zoomBy(1.5);
       else if (k === '-' || k === '_') viewer.viewport.zoomBy(1 / 1.5);
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === ' ') setAdjCompare(false);
     });
 
     // 拖入文件：浏览器拿不到本地路径，提示改用打开按钮

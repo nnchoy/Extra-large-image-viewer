@@ -14,6 +14,7 @@ Built with Node.js, Express and [sharp](https://sharp.pixelplumbing.com/) (libvi
 - **Fast first paint.** A coarse preview is generated in the background and laid underneath the tile canvas, so the viewport is never blank while the pyramid is being built.
 - **No gaps.** If a pyramid level is not ready yet, the server answers `503` and the client retries automatically; meanwhile the preview image covers the area. Priority scheduling ensures the level the user is actually looking at gets built first.
 - **Live navigator.** The minimap shows a highlighted sampling frame with a crosshair that tracks the current zoom ratio and viewport position in real time.
+- **Non-destructive image adjustments.** Exposure, brightness, contrast, highlights, shadows, gamma, colour temperature, tint, saturation and hue — applied live in the browser through an SVG filter chain. The source file is never modified, and when every slider is at its default the filter is removed entirely so the pixel-perfect display is unaffected.
 - **Desktop install.** One command installs the app to `%LOCALAPPDATA%`, creates Desktop and Start Menu shortcuts, and launches a chrome-less window.
 - **Extras.** Pixel colour picker, 90° rotation, multi-page TIFF support, in-app folder browser, recent files list, disk cache management.
 
@@ -56,6 +57,47 @@ You can also deep-link to a position and zoom level:
 http://127.0.0.1:8731/?open=<url-encoded path>&x=40000&y=25000&zoom=1
 ```
 
+## Image adjustments
+
+Press **调整** (or `A`) to open the adjustment panel. Every slider is a live, non-destructive preview: the original file is never touched and no tiles are re-requested.
+
+| Group | Control | Range | Notes |
+| --- | --- | --- | --- |
+| Light | Exposure | −2 … +2 EV | Computed in linear light as `2^EV`, not as a plain sRGB multiplier |
+| Light | Brightness | −100 … +100 | Overall offset |
+| Light | Contrast | −100 … +100 | Pivots around mid-grey |
+| Light | Highlights | −100 … +100 | Weighted towards bright areas |
+| Light | Shadows | −100 … +100 | Weighted towards dark areas |
+| Light | Gamma | 0.20 … 3.00 | |
+| Colour | Temperature | −100 … +100 | Positive is warmer (red up, blue down) |
+| Colour | Tint | −100 … +100 | Positive shifts towards magenta |
+| Colour | Saturation | −100 … +100 | −100 is fully desaturated |
+| Colour | Hue | −180° … +180° | |
+
+Extras:
+
+- **Double-click** a slider to reset that single control.
+- **重置** resets everything.
+- **对比原图** (or hold `Space`) temporarily removes the filter so you can compare against the original.
+- Untick **实时预览** to apply changes only when you release the slider.
+- Adjustments reset automatically when you open a different image.
+
+### How the filter works
+
+```
+1) feColorMatrix(matrix)        colour temperature + tint (per-channel gains)
+2) feComponentTransfer(table)   exposure / gamma / contrast / highlights / shadows / brightness
+                                — all six folded into one 256-entry lookup table, so there is
+                                  no error accumulation from chaining several primitives
+3) feColorMatrix(hueRotate)     hue
+4) feColorMatrix(saturate)      saturation
+```
+
+Two details matter:
+
+- The filter declares `color-interpolation-filters="sRGB"`. Without it the browser computes in linear RGB, which lifts the mid-tones noticeably and makes colours disagree with conventional photo editors.
+- When all sliders sit at their defaults the filter is **removed entirely** (`filter: none`), so the pixel-perfect 1:1 display established by the integer-pixel canvas is completely unaffected.
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -65,6 +107,8 @@ http://127.0.0.1:8731/?open=<url-encoded path>&x=40000&y=25000&zoom=1
 | `1` | 1:1 original pixels |
 | `+` / `-` | Zoom in / out |
 | `R` | Rotate 90° |
+| `A` | Toggle the adjustment panel |
+| `Space` (hold) | Compare against the original |
 | Arrow keys | Pan |
 | Mouse wheel | Zoom at cursor |
 | Double click | Zoom in |
@@ -118,6 +162,8 @@ The `tools/` folder contains the scripts used to validate correctness and sharpn
 | `tile-coverage.js` | Requests every tile of every level and verifies size and status |
 | `probe.js` | Real-time CDP probe: drawn levels, hole ratio, navigator frame geometry |
 | `sharp-probe.js` | Measures pixel error and high-frequency energy against the source file |
+| `adjust-probe.js` | Verifies the adjustment panel: all 10 controls, effect direction, compare/reset, and that the default state leaves the filter detached |
+| `adj-shot.js` | Screenshots the UI with the adjustment panel open and a set of parameters applied |
 | `compare-view.js` | Compares an exported canvas region against the source image |
 | `sharp-map.js` | Renders an error heat map for a screenshot region |
 | `scanline.js` | Prints a pixel scan line from a screenshot and its reference |
