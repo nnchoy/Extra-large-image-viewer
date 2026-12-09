@@ -71,10 +71,16 @@
    * 算出来是小数），OSD 会把画布后备缓冲取整成整数，而 CSS 尺寸仍是小数 ——
    * 浏览器合成时就会按非 1:1 比例对整张画布做重采样，画面整体轻微发虚。
    * 实测：把 818.5px 修正为整数后，1:1 画面的平均像素误差从 25.4 降到 0。
+   *
+   * 注意：每次都必须先清掉上一次写死的尺寸再量。#viewer 是 position:absolute; inset:0，
+   * 尺寸本应跟随 main；一旦写成固定 px，clientWidth 就永远停在旧值 —— 窗口缩小后
+   * 画布不跟随、右下角导航器跑到可见区域外，窗口变宽则右侧留黑边。
    */
   function lockIntegerCanvasSize() {
     const el = $('viewer');
     if (!el) return;
+    el.style.width = '';
+    el.style.height = '';
     const w = Math.floor(el.clientWidth);
     const h = Math.floor(el.clientHeight);
     if (w > 0 && h > 0) {
@@ -142,7 +148,7 @@
       $('loading').classList.remove('show');
       applyViewFromQuery();
       updateZoomInfo();
-      setTimeout(fixNavigatorRegion, 60);
+      setTimeout(() => { applyResponsiveNavigator(); fixNavigatorRegion(); }, 60);
       applyAdjust();          // 画布在 open 后才最终就绪，这里重新挂一次滤镜
     });
     viewer.addHandler('tile-load-failed', (e) => {
@@ -173,13 +179,32 @@
   }
 
   // 窗口尺寸变化后重新锁定整数像素，并让 OSD 按新尺寸重算画布
-  window.addEventListener('resize', () => {
-    lockIntegerCanvasSize();
-    if (viewer) {
-      try { viewer.viewport.resize(); } catch { /* ignore */ }
-      applyAdjust();          // 画布可能被重建，重新挂一次滤镜
-    }
-  });
+  /**
+   * 窗口尺寸变化后重新锁定整数像素，并让 OSD 按新尺寸重算画布。
+   * 拖动窗口边缘时 resize 会连续触发，这里合并到下一帧，避免反复重排；
+   * 少掉的不到 1px 由下面的小数尺寸兜底（#viewer 被写成整数 px，剩余部分被 main 裁掉）。
+   */
+  let resizeRaf = 0;
+  function onResize() {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      lockIntegerCanvasSize();
+      if (viewer) {
+        try { viewer.viewport.resize(); } catch { /* ignore */ }
+        applyAdjust();          // 画布可能被重建，重新挂一次滤镜
+        applyResponsiveNavigator();
+        updateUnderlay();       // 预览底图要跟着新视口重新对齐
+        fixNavigatorRegion();   // 取样框按新尺寸重算
+      }
+      // 窗口变窄到面板会遮住 1/3 以上画面时自动收起（仍可手动打开）
+      const p = $('adjustPanel');
+      if (p && p.classList.contains('open') && adjPanelCoverage() > 0.34) {
+        p.classList.remove('open');
+      }
+    });
+  }
+  window.addEventListener('resize', onResize);
 
   function isTyping(e) {
     const t = e.target;
@@ -265,6 +290,36 @@
     if (!viewer || !info) return 0;
     const z = viewer.viewport.viewportToImageZoom(viewer.viewport.getZoom());
     return Math.max(0, Math.min(info.maxLevel, Math.round(info.maxLevel + Math.log2(Math.max(z, 1e-9)))));
+  }
+
+  /**
+   * 导航缩略图尺寸随窗口自适应。
+   * OSD 的 navigatorWidth/Height 是初始化参数，不会跟着窗口变；小窗口或竖屏下
+   * 固定 260x176 会遮住画面甚至超出可视区。这里按视口短边等比缩小，并保证不小于
+   * 一个可用下限（再小就看不出取样框位置了）。
+   */
+  function applyResponsiveNavigator() {
+    const nav = viewer && viewer.navigator;
+    if (!nav || !nav.element) return;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // 以短边为基准：短边 900px 以上用原始 260x176，之下等比缩小
+    const base = Math.min(vw, vh * 1.6);
+    const k = Math.max(0.5, Math.min(1, base / 900));
+    const w = Math.round(260 * k), h = Math.round(176 * k);
+    if (nav.width === w && nav.height === h) return;
+    try {
+      nav.width = w; nav.height = h;
+      nav.element.style.width = w + 'px';
+      nav.element.style.height = h + 'px';
+      // 让 OSD 按新尺寸重排取样框与内部画布
+      if (nav.drawer && nav.drawer.canvas) {
+        nav.drawer.canvas.width = w;
+        nav.drawer.canvas.height = h;
+      }
+      if (typeof nav.update === 'function') nav.update();
+      if (typeof nav.updateSize === 'function') nav.updateSize();
+      fixNavigatorRegion();
+    } catch { /* ignore */ }
   }
 
   /**
@@ -740,6 +795,15 @@
       row.classList.remove('changed');
     }
     applyAdjust();
+  }
+
+  /** 面板在当前窗口下会遮住多少画面（0~1） */
+  function adjPanelCoverage() {
+    const p = $('adjustPanel');
+    if (!p) return 0;
+    const w = Math.min(336, window.innerWidth - 20);
+    const h = Math.min(p.scrollHeight || 420, window.innerHeight - 100);
+    return (w * h) / Math.max(1, window.innerWidth * window.innerHeight);
   }
 
   function toggleAdjPanel(force) {

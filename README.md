@@ -17,6 +17,7 @@ Built with Node.js, Express and [sharp](https://sharp.pixelplumbing.com/) (libvi
 - **Non-destructive image adjustments.** Exposure, brightness, contrast, highlights, shadows, gamma, colour temperature, tint, saturation and hue — applied live in the browser through an SVG filter chain. The source file is never modified, and when every slider is at its default the filter is removed entirely so the pixel-perfect display is unaffected.
 - **Desktop install.** One command installs the app to `%LOCALAPPDATA%`, creates Desktop and Start Menu shortcuts, and launches a chrome-less window.
 - **Bilingual interface.** Simplified Chinese and English, switchable live from the toolbar without losing the open image or the adjustment sliders. See [Interface language](#interface-language).
+- **Adapts to unusual displays.** Ultrawide (21:9, 32:9), portrait and small windows are all handled: the canvas follows the window exactly, and the toolbar, status bar, navigator and adjustment panel reflow instead of being clipped. See [Display modes](#display-modes).
 - **Extras.** Pixel colour picker, 90° rotation, multi-page TIFF support, in-app folder browser, recent files list, disk cache management.
 
 ## Supported formats
@@ -119,6 +120,26 @@ Translations live in a single file, `public/i18n.js`, as two flat dictionaries o
 
 Any key you leave out falls back to Simplified Chinese and logs a console warning, so a partial translation degrades gracefully instead of showing blanks. `tools/i18n-probe.js` fails the build if the dictionaries drift apart or if a key referenced by the markup or the script has no entry.
 
+## Display modes
+
+The layout adapts to whatever window it is given — you can drag the window to any size, or run it fullscreen on an ultrawide, portrait or small display.
+
+| Mode | Example | Behaviour |
+| --- | --- | --- |
+| Standard | 1920×1080 (16:9) | Full toolbar, full status bar, 260×176 navigator |
+| Ultrawide | 2560×1080, 3440×1440 (21:9), 5120×1440 (32:9) | The canvas spans the whole window width with no letterboxing; toolbar and status bar stay pinned to the edges |
+| Portrait | 1080×1920 | Same as standard, with the canvas filling the tall viewport |
+| Small window | 1024×768, 800×600 | Brand name, file path and separator lines are dropped; buttons tighten up; status bar labels are hidden, values kept |
+| Very narrow | 640×480 | Rotation buttons and the build-status text are hidden; the navigator shrinks; the adjustment panel auto-collapses when it would cover more than a third of the picture |
+
+Three things make this work:
+
+- **The canvas always follows the window.** The integer-pixel lock clears its previous fixed size before measuring, so the viewer container tracks the window on every resize instead of sticking at the size it had when the image was opened.
+- **Resize work is coalesced.** Dragging a window edge fires `resize` continuously; the relayout, the OpenSeadragon viewport update, the navigator resize and the adjustment filter are all applied once per animation frame.
+- **The navigator scales with the short edge.** OpenSeadragon takes the navigator size as an initial option and never updates it, so the app resizes it itself — down to half size on small or short windows — and re-derives the sampling frame and crosshair afterwards.
+
+Verified by `tools/layout-probe.js` across nine window sizes (84 checks: nothing clipped, no horizontal overflow, no overlapping controls, navigator inside the window, canvas still on integer pixels, and the panel auto-collapsing on narrow windows).
+
 ## Keyboard shortcuts
 
 | Key | Action |
@@ -185,6 +206,8 @@ The `tools/` folder contains the scripts used to validate correctness and sharpn
 | `sharp-probe.js` | Measures pixel error and high-frequency energy against the source file |
 | `adjust-probe.js` | Verifies the adjustment panel: all 10 controls, effect direction, compare/reset, and that the default state leaves the filter detached |
 | `i18n-probe.js` | Verifies both dictionaries agree, that every referenced key exists, that `?lang=` and the toolbar dropdown work, and that switching language preserves slider state and the pixel-perfect display |
+| `layout-probe.js` | Measures nine window sizes (16:9, 21:9, 32:9, 16:10, 4:3, portrait, small and very narrow) and fails on clipped controls, horizontal overflow, overlapping elements, an out-of-window navigator or a non-integer canvas |
+| `nav-diag.js` | Diagnostic: reports viewer and navigator geometry at each window size to confirm both follow the window |
 | `adj-shot.js` | Screenshots the UI with the adjustment panel open and a set of parameters applied |
 | `compare-view.js` | Compares an exported canvas region against the source image |
 | `sharp-map.js` | Renders an error heat map for a screenshot region |
