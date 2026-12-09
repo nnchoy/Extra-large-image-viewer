@@ -63,7 +63,8 @@ function writeVbs(file, content) {
   await stopRunningService();
 
   fs.mkdirSync(DEST, { recursive: true });
-  const skip = new Set(['testdata', 'cache', 'shots', 'node_modules/.cache', 'shot-open.png', 'shot-open2.png', '.stopmem', '.stopmem2']);
+  // .git 与 dist 不属于运行环境：拷过去既没用，又会因 objects 里的只读文件让下次安装报 EIO
+  const skip = new Set(['testdata', 'cache', 'shots', 'node_modules/.cache', 'shot-open.png', 'shot-open2.png', '.stopmem', '.stopmem2', '.git', 'dist', '.workbuddy']);
   for (const name of fs.readdirSync(SRC)) {
     if (skip.has(name)) continue;
     const from = path.join(SRC, name);
@@ -72,6 +73,12 @@ function writeVbs(file, content) {
     if (st.isDirectory()) fs.cpSync(from, to, { recursive: true, force: true });
     else fs.copyFileSync(from, to);
     console.log('  +', name);
+  }
+  // 清掉历史版本遗留在安装目录里的 .git（早期版本没有跳过它）
+  const staleGit = path.join(DEST, '.git');
+  if (fs.existsSync(staleGit)) {
+    try { fs.rmSync(staleGit, { recursive: true, force: true }); console.log('  - 清理遗留 .git'); }
+    catch (e) { console.log('  ! 无法清理遗留 .git：', e.code || e.message); }
   }
   // node_modules 必须完整拷贝（含 sharp 的原生二进制）
   fs.cpSync(path.join(SRC, 'node_modules'), path.join(DEST, 'node_modules'), { recursive: true, force: true });
